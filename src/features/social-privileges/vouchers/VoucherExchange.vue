@@ -3,44 +3,49 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, ClipboardCheck, Eye, FileText, History, School } from 'lucide-vue-next'
 import ExchangeContract from './ExchangeContract.vue'
-import { exchangeContracts, type ExchangeStep } from './exchange-contracts'
+import VoucherIntegrationReference from './VoucherIntegrationReference.vue'
+import {
+  exampleChildPinfl, exchangeChannels, exchangeContracts, exchangeResults, exchangeStatuses, exchangeVoucherTypes,
+  type ExchangePayload, type ExchangeStep,
+} from './exchange-contracts'
 
 const route = useRoute()
 const tabs = [
+  { id: 'contracts', label: 'Integratsiyalar ma’lumotnomasi', icon: FileText },
+  { id: 'flow', label: 'Jarayon va JSON', icon: ArrowRight },
   { id: 'application', label: 'Ariza kanallari', icon: ClipboardCheck },
   { id: 'citizen', label: 'Fuqaro kabineti', icon: Eye },
   { id: 'institution', label: 'Ta’lim tizimi', icon: School },
-  { id: 'contracts', label: 'Amallar va API tarkibi', icon: FileText },
   { id: 'exchange', label: 'Almashinuv jurnali', icon: History },
 ] as const
 type Tab = typeof tabs[number]['id']
 type Kind = 'kindergarten' | 'education'
 type Voucher = { id: number; document: string; code: string; provider?: string }
 type Placement = { provider: string; start: string; end?: string }
-type Receipt = { id: string; provider: string; expires: number }
+type Receipt = { id: number; provider: string; expires: number }
 type Payment = { provider: string; month: string; service: number; travel?: number }
 const providers: Record<Kind, string[]> = {
   kindergarten: ['15-son davlat bog‘chasi', '27-son davlat bog‘chasi', 'Kamalak nodavlat bog‘chasi'],
   education: ['1-son bolalar markazi', '23-son maktab to‘garagi', 'Ziyo ta’lim markazi'],
 }
-const channels = ['IMP · Individual reja', 'YaIDXP (my.gov.uz)', 'DXM', 'Baraka']
-const view = ref<Tab>('application')
+const channels = exchangeChannels
+const initialTab = tabs.find(tab => tab.id === route.query.tab)
+const view = ref<Tab>(initialTab?.id ?? 'contracts')
 const kind = ref<Kind>(route.query.kind === 'education' ? 'education' : 'kindergarten')
-const channel = ref(channels[0]!)
+const channel = ref<typeof exchangeChannels[number]>(channels[0])
 const application = ref<'new' | 'review' | 'rejected' | 'approved'>('new')
 const intakeNumber = ref(0)
-const intakeId = computed(() => 'MR-' + intakeNumber.value)
-const beneficiaryId = 'NAMUNA-01'
+const beneficiaryId = 501
 const voucher = ref<Voucher>()
 const issuedCodes = new Set<string>()
 const institution = ref('')
 const enteredId = ref('')
 const enteredCode = ref('')
 const permission = ref<Receipt>()
+let permissionNumber = 0
 const placements = ref<Placement[]>([])
 const payments = ref<Payment[]>([])
-type ExchangeData = Record<string, string | number>
-const logs = ref<{ step: ExchangeStep; title: string; request: ExchangeData; response?: ExchangeData }[]>([])
+const logs = ref<{ step: ExchangeStep; title: string; request: ExchangePayload; response?: ExchangePayload }[]>([])
 const message = ref('')
 const error = ref('')
 const issuedDate = ref('')
@@ -67,11 +72,12 @@ function go(next: Tab) {
   if (next !== 'institution') enteredCode.value = ''
   view.value = next
 }
-function log(step: ExchangeStep, request: ExchangeData, response?: ExchangeData, title = exchangeContracts[step].title) {
+function log(step: ExchangeStep, request: ExchangePayload, response?: ExchangePayload, title = exchangeContracts[step].title) {
   logs.value.unshift({ step, title, request, response })
 }
 function institutionId(name: string) {
-  return (kind.value === 'kindergarten' ? 'BG-' : 'TG-') + (institutionOptions.value.indexOf(name) + 1)
+  const index = institutionOptions.value.indexOf(name)
+  return index === -1 ? null : (kind.value === 'kindergarten' ? 100 : 200) + index + 1
 }
 function issueCode() {
   let code = ''
@@ -88,24 +94,24 @@ function receiveApplication() {
   intakeNumber.value++
   log('intake', {
     SOURCE: channel.value, SOURCE_REFERENCE: 'MANBA-' + intakeNumber.value,
-    BENEFICIARY_ID: beneficiaryId, VOUCHER_TYPE: kind.value,
-  }, { INTAKE_ID: intakeId.value, STATUS: 'TEKSHIRUVDA' })
+    BENEFICIARY_ID: beneficiaryId, CHILD_PINFL: exampleChildPinfl, VOUCHER_TYPE: exchangeVoucherTypes[kind.value],
+  }, { INTAKE_ID: intakeNumber.value, STATUS: exchangeStatuses.TEKSHIRUVDA })
 }
 function review(approved: boolean) {
   if (application.value !== 'review') return
   resetFeedback()
   application.value = approved ? 'approved' : 'rejected'
   if (!approved) {
-    log('review', { INTAKE_ID: intakeId.value }, { STATUS: 'RAD_ETILDI' })
+    log('review', { INTAKE_ID: intakeNumber.value }, { STATUS: exchangeStatuses.RAD_ETILDI })
     return
   }
   issuedDate.value = today()
   voucher.value = { id: 1022, document: (kind.value === 'kindergarten' ? 'BG' : 'TG') + '-0001022', code: issueCode() }
-  const applicationId = 'AR-' + intakeNumber.value
-  log('review', { INTAKE_ID: intakeId.value }, { STATUS: 'TASDIQLANDI', APPLICATION_ID: applicationId })
-  log('issue', { APPLICATION_ID: applicationId, BENEFICIARY_ID: beneficiaryId, VOUCHER_TYPE: kind.value }, { VOUCHER_ID: voucher.value.id, DATE: issuedDate.value })
-  log('publish', { VOUCHER_ID: voucher.value.id, VOUCHER_TYPE: kind.value, DATE: issuedDate.value }, { STATUS: 'QABUL_QILINDI' })
-  log('notify', { VOUCHER_ID: voucher.value.id, STATUS: 'SHAKLLANDI' })
+  const applicationId = intakeNumber.value
+  log('review', { INTAKE_ID: intakeNumber.value }, { STATUS: exchangeStatuses.TASDIQLANDI, APPLICATION_ID: applicationId })
+  log('issue', { APPLICATION_ID: applicationId, BENEFICIARY_ID: beneficiaryId, CHILD_PINFL: exampleChildPinfl, VOUCHER_TYPE: exchangeVoucherTypes[kind.value] }, { VOUCHER_ID: voucher.value.id, DATE: issuedDate.value })
+  log('publish', { VOUCHER_ID: voucher.value.id, VOUCHER_TYPE: exchangeVoucherTypes[kind.value], DATE: issuedDate.value }, { STATUS: exchangeStatuses.QABUL_QILINDI })
+  log('notify', { VOUCHER_ID: voucher.value.id, STATUS: exchangeStatuses.SHAKLLANDI })
 }
 function verify() {
   resetFeedback()
@@ -119,15 +125,15 @@ function verify() {
   else if (code !== current.code) error.value = 'Kod noto‘g‘ri yoki avval ishlatilgan.'
   else if (current.provider === institution.value) error.value = 'Vaucher ushbu muassasada allaqachon faol.'
   if (!error.value) {
-    permission.value = { id: crypto.randomUUID(), provider: institution.value, expires: Date.now() + 5 * 60_000 }
+    permission.value = { id: ++permissionNumber, provider: institution.value, expires: Date.now() + 5 * 60_000 }
     message.value = 'Faollashtirishga ruxsat berildi.'
   }
   log('verify', {
-    VOUCHER_ID: matchedId ?? '[topilmadi]', INSTITUTION_ID: institutionId(institution.value),
+    VOUCHER_ID: matchedId ?? null, INSTITUTION_ID: institutionId(institution.value),
     ACTIVATION_CODE: '[maxfiy]',
   }, permission.value
-    ? { RESULT: 'MUMKIN', AUTHORIZATION_ID: permission.value.id, EXPIRES_AT: new Date(permission.value.expires).toISOString() }
-    : { RESULT: 'MUMKIN_EMAS', REASON: error.value })
+    ? { RESULT: exchangeResults.MUMKIN, AUTHORIZATION_ID: permission.value.id, EXPIRES_AT: new Date(permission.value.expires).toISOString() }
+    : { RESULT: exchangeResults.MUMKIN_EMAS, REASON: error.value })
 }
 function confirmActivation() {
   resetFeedback()
@@ -149,7 +155,7 @@ function confirmActivation() {
   log('confirm', {
     VOUCHER_ID: current.id, AUTHORIZATION_ID: receipt.id, INSTITUTION_ID: institutionId(receipt.provider), ACTIVATED_ON: date,
   }, {
-    STATUS: 'FAOL', VOUCHER_ID: current.id, ...(prior ? { PREVIOUS_INSTITUTION_ID: institutionId(prior.provider) } : {}),
+    STATUS: exchangeStatuses.FAOL, VOUCHER_ID: current.id, ...(prior ? { PREVIOUS_INSTITUTION_ID: institutionId(prior.provider) } : {}),
   }, prior ? 'Ko‘chirish tasdiqlandi' : 'Faollashtirish tasdiqlandi')
 }
 function recordPayment() {
@@ -174,9 +180,9 @@ function recordPayment() {
   }
   payments.value.unshift({ provider: invoiceProvider.value, month: month.value, service: serviceAmount, ...(hasTravel ? { travel: travelAmount } : {}) })
   log('payment', {
-    PAYMENT_ID: 'PAY-' + payments.value.length, VOUCHER_ID: voucher.value.id, INSTITUTION_ID: institutionId(invoiceProvider.value),
+    PAYMENT_ID: payments.value.length, VOUCHER_ID: voucher.value.id, INSTITUTION_ID: institutionId(invoiceProvider.value),
     MONTH: month.value, PAID_AMOUNT: serviceAmount, ...(hasTravel ? { TRAVEL_PAID_AMOUNT: travelAmount } : {}),
-  }, { STATUS: 'QABUL_QILINDI' })
+  }, { STATUS: exchangeStatuses.QABUL_QILINDI })
   message.value = 'Oylik to‘lov yozuvi qabul qilindi.'
 }
 </script>
@@ -185,7 +191,7 @@ function recordPayment() {
   <section class="exchange-page">
     <header class="exchange-heading">
       <div><h2>Vaucher almashinuvi</h2><p>Ariza, fuqaro vaucheri va muassasada faollashtirish</p></div>
-      <span class="exchange-badge">Sinov rejimi</span>
+      <span v-if="view !== 'contracts'" class="exchange-badge">Sinov rejimi</span>
     </header>
     <nav class="exchange-tabs" aria-label="Vaucher jarayoni">
       <button v-for="tab in tabs" :key="tab.id" type="button" :aria-pressed="view === tab.id" @click="go(tab.id)">
@@ -197,12 +203,12 @@ function recordPayment() {
       <div class="section-heading"><h3>Inson · arizani ko‘rib chiqish</h3><span class="exchange-badge">{{ { new: 'Yangi', review: 'Tekshiruvda', rejected: 'Rad etildi', approved: 'Tasdiqlangan' }[application] }}</span></div>
       <ExchangeContract :key="application" :step="application === 'approved' ? 'issue' : application === 'review' ? 'review' : 'intake'" />
       <form v-if="application === 'new' || application === 'rejected'" class="exchange-form" @submit.prevent="receiveApplication">
-        <label>Murojaat manbasi<select v-model="channel"><option v-for="item in channels" :key="item">{{ item }}</option></select></label>
+        <label>Murojaat manbasi<select v-model="channel"><option v-for="item in channels" :key="item.ID" :value="item">{{ item.NAME }}</option></select></label>
         <label>Vaucher turi<select v-model="kind"><option value="kindergarten">Bog‘cha</option><option value="education">To‘garak</option></select></label>
         <div class="exchange-actions"><button class="exchange-primary" type="submit">Murojaatni qabul qilish</button></div>
       </form>
       <template v-else>
-        <p>{{ channel }} · {{ voucherTitle }}</p>
+        <p>{{ channel.NAME }} · {{ voucherTitle }}</p>
         <div v-if="application === 'review'" class="exchange-actions">
           <button type="button" @click="review(false)">Rad etish</button>
           <button type="button" class="exchange-primary" @click="review(true)">Tasdiqlash va vaucher shakllantirish</button>
@@ -216,7 +222,7 @@ function recordPayment() {
         <div class="section-heading"><h3>{{ voucherTitle }}</h3><span class="exchange-badge">{{ voucher.provider ? 'Faol' : 'Faollashtirish kutilmoqda' }}</span></div>
         <ExchangeContract step="citizen" />
         <dl class="exchange-meta">
-          <div><dt>Vaucher ID</dt><dd>{{ voucher.id }}</dd></div><div><dt>Seriya va raqam</dt><dd>{{ voucher.document }}</dd></div>
+          <div><dt>Vaucher ID</dt><dd>{{ voucher.id }}</dd></div><div><dt>Bola JSHSHIRi</dt><dd>{{ exampleChildPinfl }}</dd></div><div><dt>Seriya va raqam</dt><dd>{{ voucher.document }}</dd></div>
           <div><dt>Berilgan sana</dt><dd>{{ displayDate(issuedDate) }}</dd></div><div><dt>Joriy muassasa</dt><dd>{{ voucher.provider ?? 'Tanlanmagan' }}</dd></div>
         </dl>
         <div class="exchange-code"><span>{{ voucher.provider ? 'Boshqa muassasaga ko‘chirish kodi' : 'Bir martalik faollashtirish kodi' }}</span><strong>{{ voucher.code }}</strong></div>
@@ -258,15 +264,21 @@ function recordPayment() {
       <p v-else-if="message" class="exchange-feedback" role="status">{{ message }}</p>
     </div>
 
-    <div v-else-if="view === 'contracts'" class="exchange-stack">
-      <p class="exchange-note">Prototipdagi maydonlar namunalari. Kodni tekshirish va tasdiqlash ikkita alohida amal.</p>
-      <div class="exchange-grid">
-        <article v-for="(contract, step) in exchangeContracts" :key="step" class="exchange-card">
-          <h3>{{ contract.title }}</h3>
-          <ExchangeContract :step="step" />
-        </article>
+    <VoucherIntegrationReference v-else-if="view === 'contracts'" />
+    <section v-else-if="view === 'flow'" class="exchange-stack" aria-labelledby="exchange-flow-title">
+      <div class="section-heading exchange-flow-heading">
+        <div>
+          <h3 id="exchange-flow-title">Vaucher jarayoni</h3>
+          <p>Prototip bosqichlari va namunaviy so‘rov-javoblar</p>
+        </div>
       </div>
-    </div>
+      <ol class="exchange-flow">
+        <li v-for="(contract, step) in exchangeContracts" :key="step" class="exchange-card">
+          <h4>{{ contract.title }}</h4>
+          <ExchangeContract :step="step" :expanded="step === 'intake'" show-json />
+        </li>
+      </ol>
+    </section>
     <div v-else class="exchange-grid">
       <article class="exchange-card">
         <div class="section-heading"><h3>Tizimlar o‘rtasidagi xabarlar</h3><span class="exchange-badge">{{ logs.length }}</span></div>
@@ -312,6 +324,12 @@ function recordPayment() {
 .exchange-stack,.exchange-card { display:grid; gap:12px; min-width:0; }
 .exchange-card { background:var(--card); border:1px solid var(--border); padding: 16px; border-radius:10px; }
 .exchange-card h3 { font-size: 16px; font-weight: 675; }
+.exchange-flow-heading h3 { font-size: 17px; font-weight: 680; }
+.exchange-flow-heading p { color: var(--muted-foreground); font-size: 13px; }
+.exchange-flow { counter-reset: flow; display: grid; gap: 10px; min-width: 0; }
+.exchange-flow li { counter-increment: flow; }
+.exchange-flow li > h4 { display: flex; gap: 8px; align-items: center; font-size: 14px; font-weight: 650; }
+.exchange-flow li > h4::before { content: counter(flow, decimal-leading-zero); color: var(--primary); font-variant-numeric: tabular-nums; font-size: 12px; }
 .exchange-form,.exchange-meta { display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); }
 .exchange-form label { display:grid; min-width:0; gap:4px; font-size:13px; }
 .exchange-form :is(input,select) { width:100%; min-width:0; border:1px solid var(--border); background:var(--background); padding:7px 8px; border-radius:6px; }
@@ -328,7 +346,6 @@ function recordPayment() {
 .exchange-event pre { margin-top:8px; background:var(--muted); border-radius:6px; padding:9px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
 .exchange-payloads { margin-top:8px; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); }
 .exchange-payloads h4 { font-size:12px; font-weight:650; }
-.exchange-note { color:var(--muted-foreground); font-size:13px; }
 @media(min-width:1280px) { .exchange-page { height:100%; overflow-y:auto; align-content:start; } }
 @media(max-width:460px) { .exchange-form { grid-template-columns:1fr; } }
 </style>
