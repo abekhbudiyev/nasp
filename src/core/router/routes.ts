@@ -123,6 +123,11 @@ export const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, permission: 'project-governance.view' as const, moduleKey: 'project-governance', moduleTitle: 'Loyihalarni boshqarish', title: page.title, breadcrumb: ['Ilovalar', 'Loyihalarni boshqarish', page.title] },
       })),
       {
+        path: 'apps/project-governance',
+        name: 'project-governance-home',
+        redirect: { name: 'project-governance-registry' },
+      },
+      {
         path: 'apps/project-governance/hierarchy',
         name: 'project-governance-hierarchy',
         redirect: (route) => ({ name: 'project-governance-registry', query: { ...route.query, view: 'tree' } }),

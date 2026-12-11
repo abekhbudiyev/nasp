@@ -208,6 +208,24 @@ test('the public registry opens as a guest and the internal passport requires au
   assert.equal(instance.currentRoute.value.query.redirect, '/apps/project-governance/registry/yami-h')
 })
 
+test('project governance opens the registry first and keeps the dashboard accessible', async () => {
+  const instance = makeRouter()
+  const pinia = createPinia()
+  const store = useAuthStore(pinia)
+  guard.setupAuthGuard(instance, pinia)
+  const base = '/apps/project-governance'
+  await instance.push(base)
+  assert.equal(instance.currentRoute.value.name, 'login')
+  assert.equal(instance.currentRoute.value.query.redirect, `${base}/registry`)
+
+  const account = data.demoModuleAccounts.find(account => account.moduleId === 'project-governance')
+  await store.login({ username: account.username, password: account.password })
+  await instance.push(base)
+  assert.equal(instance.currentRoute.value.name, 'project-governance-registry')
+  await instance.push(`${base}/overview`)
+  assert.equal(instance.currentRoute.value.name, 'project-governance-overview')
+})
+
 test('social support and social privileges retain their own access and redirects', async () => {
   const social = data.createDemoUser(data.demoModuleAccounts.find(account => account.moduleId === 'social-benefits').id)
   const transport = data.createDemoUser(data.demoModuleAccounts.find(account => account.moduleId === 'transport-benefits').id)
