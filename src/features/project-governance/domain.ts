@@ -36,6 +36,7 @@ export interface Attachment { id: string; kind: DocumentKind; name: string; date
 export interface Audit { actorId?: string; actorName?: string; positionId?: string; id: string; at: string; role: Role; action: string; details: string }
 export interface CostRow { category: string; count: number; monthlyRate: number; months: number; hours: number }
 export interface Project {
+  kind?: import('./hierarchy').ProjectKind; parentId?: string; systemRecordId?: string;
   organizationId?: string; unitId?: string; ownerPositionId?: string; assignees?: Partial<Record<Exclude<Role, 'admin' | 'council'>, string>>;
   id: string; title: string; organization: string; owner: string; purpose: string; results: string; solution: string; resources: string;
   stage: Stage; created: string; changed: string; submitted: string; expectedEnd: string; budget: number;

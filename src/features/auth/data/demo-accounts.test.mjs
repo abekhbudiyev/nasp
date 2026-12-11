@@ -198,6 +198,16 @@ test('live guard redirects an unauthenticated deep link, allows the own module a
   }
 })
 
+test('the public registry opens as a guest and the internal passport requires authentication', async () => {
+  const instance = makeRouter()
+  guard.setupAuthGuard(instance, createPinia())
+  await instance.push('/tizimlar/yami-h')
+  assert.equal(instance.currentRoute.value.name, 'public-system-registry')
+  await instance.push('/apps/project-governance/registry/yami-h')
+  assert.equal(instance.currentRoute.value.name, 'login')
+  assert.equal(instance.currentRoute.value.query.redirect, '/apps/project-governance/registry/yami-h')
+})
+
 test('social support and social privileges retain their own access and redirects', async () => {
   const social = data.createDemoUser(data.demoModuleAccounts.find(account => account.moduleId === 'social-benefits').id)
   const transport = data.createDemoUser(data.demoModuleAccounts.find(account => account.moduleId === 'transport-benefits').id)

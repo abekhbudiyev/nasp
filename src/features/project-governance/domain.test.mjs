@@ -17,6 +17,9 @@ function load(filename) {
 const folder = dirname(fileURLToPath(import.meta.url))
 const d = load(resolve(folder, 'domain.ts'))
 const { blankProject, useGovernanceStore } = load(resolve(folder, 'store.ts'))
+const { blankSystemRecord, seedSystemRegistry, validateSystemRecord, systemAncestors, systemBranchIds } = load(resolve(folder, 'system-registry.ts'))
+const { blankSystemPassport, linkedProjectTotals } = load(resolve(folder, 'system-passport.ts'))
+const { publicSystemCatalog } = load(resolve(folder, 'public-system-registry.ts'))
 const { createPinia } = require('pinia')
 function project(stage = 'draft') { return { ...blankProject(), title: 'Sinov', organization: 'Markaz', owner: 'Mas’ul', purpose: 'Maqsad', results: 'Natija', solution: 'Yechim', resources: 'Resurs', expectedEnd: '2026-12-31', budget: 1000, stage } }
 function council(p, votes = 4) { p.council.present = d.members.slice(0, 7); p.council.votes = Object.fromEntries(p.council.present.map((m, i) => [m, i < votes ? 'support' : 'abstain'])); p.council.protocol = 'K-01'; p.council.checks = [...d.criteria] }
@@ -104,6 +107,155 @@ test('council may choose a shorter revision period but cannot exceed 30 workdays
   assert.throws(() => d.decide(p, 'council', 'return'), /1–30/)
   p.council.revisionDays = 5; d.decide(p, 'council', 'return', '2026-10-09')
   assert.equal(p.revisionDue, '2026-10-16')
+})
+test('a development project requires a compatible parent and supports nested submodules', () => {
+  const store = useGovernanceStore(createPinia())
+  const input = { title: 'Sinov', organizationId: 'org-agency', unitId: 'unit-services', ownerPositionId: 'position-initiator' }
+  assert.throws(() => store.create({ ...input, kind: 'module' }), /Yuqori turuvchi/)
+  assert.throws(() => store.create({ ...input, kind: 'module', parentId: 'LY-2026-001' }), /turga mos/)
+  assert.throws(() => store.create({ ...input, kind: 'other', parentId: 'missing' }), /turga mos/)
+  const nested = store.create({ ...input, kind: 'submodule', parentId: 'LY-2026-003' })
+  assert.equal(nested.parentId, 'LY-2026-003')
+  assert.throws(() => store.saveHierarchy(nested.id, { kind: 'submodule', parentId: nested.id }), /avlodi/)
+  assert.throws(() => store.saveHierarchy('LY-2026-003', { kind: 'submodule', parentId: nested.id }), /avlodi/)
+  assert.throws(() => store.saveHierarchy('LY-2026-006', { kind: 'other' }), /Quyi loyihalar/)
+  assert.equal(store.project('LY-2026-003').parentId, 'LY-2026-001')
+})
+test('authorized hierarchy edits preserve the project stage and are audited', () => {
+  const store = useGovernanceStore(createPinia())
+  store.role = 'fund'
+  assert.throws(() => store.saveHierarchy('LY-2026-002', { kind: 'other', parentId: 'LY-2026-001' }), /administratori/)
+  store.role = 'admin'
+  store.saveHierarchy('LY-2026-002', { kind: 'other', parentId: 'LY-2026-001' })
+  const linked = store.project('LY-2026-002')
+  assert.equal(linked.stage, 'council')
+  assert.equal(linked.parentId, 'LY-2026-001')
+  assert.equal(linked.audit[0].action, 'Loyiha bog‘lanishi yangilandi')
+  assert.equal(linked.audit[0].role, 'admin')
+})
+test('system registry entries have stable identities and validate their parent and links', () => {
+  const store = useGovernanceStore(createPinia())
+  const draft = { ...blankSystemRecord(), title: 'Sinov tizimi', purpose: 'Sinov xizmatlari' }
+  assert.throws(() => store.saveSystemRecord(draft), /administratori/)
+  store.role = 'admin'
+  assert.throws(() => store.saveSystemRecord({ ...draft, accessUrl: 'javascript:alert(1)' }), /https/)
+  assert.throws(() => store.saveSystemRecord({ ...draft, kind: 'module' }), /Yuqori/)
+  const system = store.saveSystemRecord(draft)
+  const module = store.saveSystemRecord({ ...draft, title: 'Sinov moduli', kind: 'module', parentId: system.id })
+  const submodule = store.saveSystemRecord({ ...draft, title: 'Sinov submoduli', kind: 'submodule', parentId: module.id })
+  assert.deepEqual(systemAncestors(store.systemRegistry, submodule).map(record => record.id), [system.id, module.id])
+  assert.throws(() => store.saveSystemRecord({ ...submodule, parentId: submodule.id }), /avlodi/)
+  assert.equal(store.saveSystemRecord({ ...system, title: 'Yangilangan tizim' }).id, system.id)
+})
+test('several projects can target one registry card independently of project stages', () => {
+  const store = useGovernanceStore(createPinia())
+  const recordId = 'ijtimoiy-xizmatlar'
+  assert.deepEqual(store.projects.filter(p => p.systemRecordId === recordId).map(p => p.id), ['LY-2026-001', 'LY-2026-004'])
+  const p = store.project('LY-2026-002')
+  assert.throws(() => store.linkSystemRecord(p.id, 'missing'), /topilmadi/)
+  store.role = 'fund'
+  assert.throws(() => store.linkSystemRecord(p.id, recordId), /administratori/)
+  store.role = 'initiator'
+  store.linkSystemRecord(p.id, recordId)
+  assert.equal(p.systemRecordId, recordId)
+  assert.equal(p.stage, 'council')
+  assert.equal(p.audit[0].action, 'Reyestr kartasiga bog‘lanish yangilandi')
+  store.linkSystemRecord(p.id, '')
+  assert.equal(p.systemRecordId, '')
+  assert.equal(store.projects.filter(project => project.systemRecordId === recordId).length, 2)
+})
+test('registry cards and stable demo project links survive reinitialization', () => {
+  const storage = new Map()
+  globalThis.window = {
+    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+  }
+  try {
+    const first = useGovernanceStore(createPinia())
+    first.role = 'admin'
+    const record = first.saveSystemRecord({ ...blankSystemRecord(), title: 'Saqlanadigan tizim', purpose: 'Demo' })
+    first.linkSystemRecord('LY-2026-002', record.id)
+    for (const [key, value] of storage) {
+      const snapshot = JSON.parse(value)
+      delete snapshot.records.find(item => item.id === record.id).passport
+      storage.set(key, JSON.stringify(snapshot))
+    }
+    const restored = useGovernanceStore(createPinia())
+    assert.equal(restored.systemRegistry.find(item => item.id === record.id).title, record.title)
+    assert.deepEqual(restored.systemRegistry.find(item => item.id === record.id).passport, blankSystemPassport())
+    assert.equal(restored.project('LY-2026-002').systemRecordId, record.id)
+    restored.linkSystemRecord('LY-2026-002', '')
+    assert.equal(useGovernanceStore(createPinia()).project('LY-2026-002').systemRecordId, '')
+  } finally {
+    delete globalThis.window
+  }
+})
+test('passport requires sources for financial amounts and actual dates and rejects reversed periods', () => {
+  const store = useGovernanceStore(createPinia())
+  store.role = 'admin'
+  const input = { ...blankSystemRecord(), title: 'Sinov pasporti', purpose: 'Sinov' }
+  input.passport.amounts.paidAmount = 0
+  assert.throws(() => store.saveSystemRecord(input), /Moliyaviy ma’lumot manbasi/)
+  input.passport.financeSource = 'Sinov hisoboti'
+  input.passport.financeAsOf = '2026-11-30'
+  input.passport.dates.actualStart = '2026-10-01'
+  assert.throws(() => store.saveSystemRecord(input), /tasdiqlovchi manbani/)
+  input.passport.dateSource = 'Sinov bayonnomasi'
+  input.passport.dates.actualEnd = '2026-09-30'
+  assert.throws(() => store.saveSystemRecord(input), /oldin/)
+  input.passport.dates.actualEnd = '2026-11-30'
+  const saved = store.saveSystemRecord(input)
+  assert.equal(saved.passport.amounts.paidAmount, 0)
+  assert.equal(saved.passport.dates.actualEnd, '2026-11-30')
+})
+test('public registry records contain only approved catalog fields', () => {
+  const allowedFields = ['id', 'parentId', 'kind', 'title', 'abbreviation', 'purpose', 'services', 'audience', 'status']
+  const privateRecords = seedSystemRegistry()
+  assert.ok(privateRecords.some(record => record.passport.amounts.approvedBudget !== null))
+  assert.deepEqual(publicSystemCatalog.map(record => record.id), privateRecords.map(record => record.id))
+  for (const record of publicSystemCatalog) {
+    assert.ok(Object.keys(record).every(key => allowedFields.includes(key)))
+  }
+})
+
+test('new registry samples load for existing browser snapshots without replacing edited cards or links', () => {
+  const samples = seedSystemRegistry()
+  for (const sample of samples) {
+    assert.equal(sample.demo, true)
+    validateSystemRecord(samples, sample)
+  }
+  const retained = { ...samples[0], title: 'Tahrirlangan YaMIH AT', updatedOn: '2026-12-08' }
+  const custom = { ...blankSystemRecord(), id: 'kept', title: 'Foydalanuvchi kartasi', purpose: 'Sinov' }
+  globalThis.window = {
+    localStorage: { getItem: () => JSON.stringify({
+      sampleRevision: 1, records: [retained, custom],
+      projectLinks: { 'LY-2026-002': custom.id, 'LY-2026-003': '' },
+    }) },
+  }
+  try {
+    const store = useGovernanceStore(createPinia())
+    assert.equal(store.systemRegistry.length, samples.length + 1)
+    assert.equal(store.systemRegistry.find(item => item.id === retained.id).title, retained.title)
+    assert.equal(store.systemRegistry.find(item => item.id === custom.id).title, custom.title)
+    assert.equal(store.project('LY-2026-002').systemRecordId, custom.id)
+    assert.equal(store.project('LY-2026-003').systemRecordId, '')
+    assert.equal(store.project('LY-2026-009').systemRecordId, 'btv')
+  } finally {
+    delete globalThis.window
+  }
+})
+test('passport rolls up nested projects once and counts only approved or funded acts', () => {
+  const store = useGovernanceStore(createPinia())
+  const branch = systemBranchIds(store.systemRegistry, 'yami-h')
+  const projects = store.projects.filter(project => branch.has(project.systemRecordId))
+  assert.equal(projects.length, store.projects.length)
+  assert.equal(store.systemRegistry.find(record => record.id === 'btv').parentId, 'transport-benefits')
+  assert.equal(store.project('LY-2026-009').parentId, 'LY-2026-008')
+  const totals = linkedProjectTotals([...projects, projects[0]], store.acts)
+  assert.equal(totals.projectCount, projects.length)
+  assert.equal(totals.projectBudget, projects.reduce((sum, project) => sum + project.budget, 0))
+  assert.equal(totals.accepted, 12600000)
+  assert.equal(totals.funded, 12600000)
+  assert.equal(totals.fundedOn, '2026-09-07')
 })
 test('cumulative progress cannot go backwards across reporting months', () => {
   const p = project('active'); p.id = 'p1'; p.council.decision = 'support'

@@ -31,6 +31,13 @@ const PalliativeCarePage = () => import('@/features/palliative-care/pages/Pallia
 
 export const routes: RouteRecordRaw[] = [
   {
+    path: '/tizimlar/:recordId?',
+    name: 'public-system-registry',
+    component: () => import('@/features/project-governance/pages/PublicSystemRegistry.vue'),
+    props: (route) => ({ recordId: String(route.params.recordId || '') }),
+    meta: { title: 'Axborot tizimlari' },
+  },
+  {
     path: '/login',
     name: 'login',
     component: LoginPage,
@@ -115,6 +122,17 @@ export const routes: RouteRecordRaw[] = [
         props: { pageKey: page.key },
         meta: { requiresAuth: true, permission: 'project-governance.view' as const, moduleKey: 'project-governance', moduleTitle: 'Loyihalarni boshqarish', title: page.title, breadcrumb: ['Ilovalar', 'Loyihalarni boshqarish', page.title] },
       })),
+      {
+        path: 'apps/project-governance/hierarchy',
+        name: 'project-governance-hierarchy',
+        redirect: (route) => ({ name: 'project-governance-registry', query: { ...route.query, view: 'tree' } }),
+      },
+      {
+        path: 'apps/project-governance/registry/:recordId', name: 'project-governance-registry-detail',
+        component: () => import('@/features/project-governance/pages/ProjectGovernancePage.vue'),
+        props: (route) => ({ pageKey: 'registry', recordId: String(route.params.recordId) }),
+        meta: { requiresAuth: true, permission: 'project-governance.view', moduleKey: 'project-governance', moduleTitle: 'Loyihalarni boshqarish', title: 'Tizim kartasi', breadcrumb: ['Ilovalar', 'Loyihalarni boshqarish', 'Axborot tizimlari reyestri', 'Tizim kartasi'] },
+      },
       {
         path: 'apps/project-governance/projects/:projectId', name: 'project-governance-detail',
         component: () => import('@/features/project-governance/pages/ProjectGovernancePage.vue'),

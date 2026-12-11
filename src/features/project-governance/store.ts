@@ -1,27 +1,49 @@
 import { defineStore } from 'pinia'
 import { ref, markRaw, computed, watch } from 'vue'
-import { today, members, criteria, roles, log as domainLog, packageErrors, costTotal, advance, decide, returnPackage, actErrors, actAction, type Project, type Role, type Stage, type Decision, type Act, type DocumentKind, type CostRow } from './domain'
+import { today, members, criteria, roles, log as domainLog, packageErrors, costTotal, money, advance, decide, returnPackage, actErrors, actAction, type Project, type Role, type Stage, type Decision, type Act, type DocumentKind, type CostRow } from './domain'
 import { seedDirectory, validateSelection, validateOrganization, validateUnit, validatePerson, validateDeactivation, validateAssignment, validatePosition, type Position, type Organization, type Unit, type Person, type ProcessRole } from './directory'
+import { projectKindLabels, validateHierarchy, type ProjectHierarchy } from './hierarchy'
+import { seedSystemRegistry, systemRegistryStorage, validateSystemRecord, type SystemRecord } from './system-registry'
+import { demoProjects, type DemoProject } from './demo-projects'
 
 export function blankProject(): Project {
-  return { id: crypto.randomUUID(), title: '', organizationId: '', unitId: '', ownerPositionId: '', assignees: {}, organization: '', owner: '', purpose: '', results: '', solution: '', resources: '', stage: 'draft', created: today(), changed: today(), submitted: '', expectedEnd: '', budget: 0,
+  return { id: crypto.randomUUID(), title: '', kind: 'other', parentId: '', systemRecordId: '', organizationId: '', unitId: '', ownerPositionId: '', assignees: {}, organization: '', owner: '', purpose: '', results: '', solution: '', resources: '', stage: 'draft', created: today(), changed: today(), submitted: '', expectedEnd: '', budget: 0,
     council: { present: [], votes: {}, protocol: '', reason: '', checks: [], revisionDays: 30 }, revision: '', revisionDue: '', requirement: '', assignment: '', estimate: '', orderRef: '', contractRef: '', expertiseRequired: false, documents: [], costs: [], audit: [] }
 }
-function demoProject(id: string, title: string, stage: Stage): Project {
+function demoProject(input: DemoProject): Project {
+  const { monthlyRate = 20000000, ...details } = input
+  const { id, stage } = details
   const p = blankProject()
   p.organizationId = 'org-agency'; p.unitId = 'unit-services'; p.ownerPositionId = 'position-initiator'
   p.assignees = { initiator: 'position-initiator', secretary: 'position-secretary', reviewer: 'position-reviewer', director: 'position-director', center: 'position-center', fund: 'position-fund' }
-  Object.assign(p, { id, title, stage, organization: 'Hududlarda ijtimoiy xizmatlarni rivojlantirish boshqarmasi', owner: 'M. Karimova · demo', purpose: 'Ijtimoiy xizmatlarga murojaatlarni yagona oynada boshqarish va ishlarni kelishish muddatini qisqartirish.', results: 'Murojaat holati ko‘rinadi; takroriy ma’lumot kiritish kamayadi; ijro muddatlari nazorat qilinadi.', solution: 'NASP moduli, yagona loyiha kartasi, hujjat versiyalari va mavjud tizimlar bilan API integratsiyasi.', resources: '1 midl frontend, 1 midl backend; 3 oy. Mavjud infratuzilma.', expectedEnd: '2026-12-30', created: '2026-09-01', changed: '2026-10-05', submitted: '2026-10-03', budget: 126000000,
-    requirement: 'Murojaat, holat va audit. Brauzerlar: Chrome, Edge. Foydalanuvchi qo‘llanmasi va texnik yordam.', assignment: 'Vue frontend, API shartnomasi, audit va kirish nazorati. Test, qabul mezonlari va 3 oylik ish rejasi.', estimate: 'Oktabr — 42 mln; noyabr — 42 mln; dekabr — 42 mln so‘m. Demo hisob-kitob.', orderRef: 'DEMO-LOYIHA-12', contractRef: 'DEMO-SH-18' })
-  if (['supported', 'concept', 'requirements', 'assignment', 'technical', 'ordered', 'active'].includes(stage)) p.council = { present: members.slice(0, 7), votes: Object.fromEntries(members.slice(0, 7).map(m => [m, 'support' as const])), protocol: 'DEMO-K-09', reason: '', checks: [...criteria], decision: 'support', date: '2026-09-02' }
+  Object.assign(p, {
+    ...details, organization: 'Hududlarda ijtimoiy xizmatlarni rivojlantirish boshqarmasi', owner: 'M. Karimova · demo',
+    resources: monthlyRate ? '1 midl frontend va 1 midl backend mutaxassisi · 3 oy' : '',
+    expectedEnd: '2026-12-30', created: '2026-09-01', changed: '2026-10-05', submitted: stage === 'draft' ? '' : '2026-10-03',
+  })
+  p.costs = monthlyRate ? ['Midl frontend', 'Midl backend'].map(category => ({ category, count: 1, monthlyRate, months: 3, hours: 480 })) : []
+  p.budget = costTotal(p.costs).total
+  if (['supported', 'concept', 'requirements', 'assignment', 'technical', 'ordered', 'active'].includes(stage)) p.council = { present: members.slice(0, 7), votes: Object.fromEntries(members.slice(0, 7).map(m => [m, 'support' as const])), protocol: 'DEMO-K-09', reason: '', checks: [...criteria], decision: 'support', date: '2026-10-05' }
   if (stage === 'council') p.council.present = members.slice(0, 7)
   if (stage === 'returned') { p.council.reason = 'Iqtisodiy samaradorlik va mavjud tizimdan farqini aniqlashtirish.'; p.council.decision = 'return'; p.revisionDue = '2026-10-09' }
   if (stage === 'active') {
     p.created = '2026-07-01'; p.submitted = '2026-07-02'; p.changed = '2026-07-20'; p.council.date = '2026-07-03'
-    p.expectedEnd = '2026-10-30'; p.estimate = 'Avgust — 42 mln; sentabr — 42 mln; oktabr — 42 mln so‘m. Demo hisob-kitob.'
-    p.documents = (['requirement', 'assignment', 'estimate', 'order', 'contract'] as DocumentKind[]).map(kind => ({ id: crypto.randomUUID(), kind, name: `${kind}-demo.txt`, date: '2026-07-20', demo: true }))
+    p.expectedEnd = '2026-10-30'
   }
-  p.costs = [{ category: 'Midl frontend', count: 1, monthlyRate: 20000000, months: 3, hours: 480 }, { category: 'Midl backend', count: 1, monthlyRate: 20000000, months: 3, hours: 480 }]
+  const documentStages: Partial<Record<Stage, DocumentKind[]>> = {
+    requirements: ['requirement'],
+    assignment: ['requirement', 'assignment', 'estimate'],
+    technical: ['requirement', 'assignment', 'estimate'],
+    ordered: ['requirement', 'assignment', 'estimate', 'order'],
+    active: ['requirement', 'assignment', 'estimate', 'order', 'contract'],
+  }
+  const documents = documentStages[stage] ?? []
+  if (documents.includes('requirement')) p.requirement = p.purpose
+  if (documents.includes('assignment')) p.assignment = `${p.solution} Qabul mezonlari: ${p.results}`
+  if (documents.includes('estimate')) p.estimate = `${money(p.budget)} · demo smeta`
+  if (documents.includes('order')) p.orderRef = `DEMO-BUYRUQ-${id.slice(-3)}`
+  if (documents.includes('contract')) p.contractRef = `DEMO-SH-${id.slice(-3)}`
+  p.documents = documents.map(kind => ({ id: crypto.randomUUID(), kind, name: `${kind}-${id}-demo.txt`, date: p.changed, demo: true }))
   domainLog(p, 'initiator', 'Demo loyiha yaratildi', 'Sinov ma’lumotlari; haqiqiy shartnoma yoki qaror emas.')
   return p
 }
@@ -30,6 +52,9 @@ export const useGovernanceStore = defineStore('project-governance', () => {
   const holidays = ref<string[]>([])
   const directory = ref(seedDirectory())
   const managementAudit = ref<Project['audit']>([])
+  const registryStorage = systemRegistryStorage()
+  const savedRegistry = registryStorage.read()
+  const systemRegistry = ref(savedRegistry?.records ?? seedSystemRegistry())
   const actingPersonId = ref('person-initiator')
   const eligibleActors = computed(() => directory.value.people.filter(p => p.active && directory.value.positions.some(pos => pos.id === p.positionId && pos.active && pos.roles.includes(role.value as ProcessRole))))
   watch(eligibleActors, actors => { if (!actors.some(p => p.id === actingPersonId.value)) actingPersonId.value = actors[0]?.id || '' }, { flush: 'sync', immediate: true })
@@ -49,20 +74,17 @@ export const useGovernanceStore = defineStore('project-governance', () => {
     stamp(target, p)
   }
 
-  const projects = ref<Project[]>([
-    demoProject('LY-2026-001', 'Ijtimoiy xizmatlar uchun yagona loyiha oynasi', 'active'),
-    demoProject('LY-2026-002', 'Call-markaz murojaatlarini tahlil qilish', 'council'),
-    demoProject('LY-2026-003', 'Hududiy texnik yordam reyestri', 'draft'),
-    demoProject('LY-2026-004', 'Xizmat natijalarini monitoring qilish', 'returned'),
-    demoProject('LY-2026-005', 'Inson uchun modulini takomillashtirish', 'concept'),
-  ])
+  const projects = ref(demoProjects.map(demoProject))
+  const seededProjectIds = new Set(projects.value.map(p => p.id))
+  for (const p of projects.value) p.systemRecordId = savedRegistry?.projectLinks[p.id] ?? p.systemRecordId
   const acts = ref<Act[]>([
-    { id: 'DL-2026-001', projectId: 'LY-2026-001', month: '2026-09', amount: 21000000, progress: 20, services: 'Loyiha kartasi va audit mexanizmi ishlab chiqildi. Demo hisobot.', state: 'submitted', created: '2026-10-01', submitted: '2026-10-02', agreed: {}, approved: '', sent: '', paid: '', invoice: '', objection: '', correction: '', reportName: 'sentabr-hisobot-demo.txt', audit: [] },
-    { id: 'DL-2026-002', projectId: 'LY-2026-001', month: '2026-08', amount: 12600000, progress: 10, services: 'Talablar tahlili va arxitektura loyihasi. Demo hisobot.', state: 'paid', created: '2026-09-01', submitted: '2026-09-02', agreed: { initiator: '2026-09-03', reviewer: '2026-09-03' }, approved: '2026-09-04', sent: '2026-09-04', paid: '2026-09-07', invoice: 'DEMO-HF-08', objection: '', correction: '', reportName: 'avgust-hisobot-demo.txt', audit: [] },
+    { id: 'DL-2026-001', projectId: 'LY-2026-001', month: '2026-09', amount: 21000000, progress: 20, services: 'Ariza kartasi va yo‘llanma holatlarini o‘zgartirish amallari ishlab chiqildi. Demo hisobot.', state: 'submitted', created: '2026-10-01', submitted: '2026-10-02', agreed: {}, approved: '', sent: '', paid: '', invoice: '', objection: '', correction: '', reportName: 'sentabr-hisobot-demo.txt', audit: [] },
+    { id: 'DL-2026-002', projectId: 'LY-2026-001', month: '2026-08', amount: 12600000, progress: 10, services: 'Ariza turlari, yo‘llanma qoidalari va xizmat holatlari tahlili yakunlandi. Demo hisobot.', state: 'paid', created: '2026-09-01', submitted: '2026-09-02', agreed: { initiator: '2026-09-03', reviewer: '2026-09-03' }, approved: '2026-09-04', sent: '2026-09-04', paid: '2026-09-07', invoice: 'DEMO-HF-08', objection: '', correction: '', reportName: 'avgust-hisobot-demo.txt', audit: [] },
   ])
   const reportFiles = new Map<string, File>()
   const organizationName = (id?: string) => directory.value.organizations.find(o => o.id === id)?.name || '—'
   const unitName = (id?: string) => directory.value.units.find(u => u.id === id)?.name || '—'
+  const registryUnitName = (record: SystemRecord) => directory.value.units.find(u => u.id === record.unitId)?.name || record.unitLabel || 'Belgilanmagan'
   const positionName = (id?: string) => directory.value.positions.find(p => p.id === id)?.name || 'Lavozim biriktirilmagan'
   const personName = (id?: string) => directory.value.people.find(p => p.id === id)?.name || 'Biriktirilmagan'
   const assignedName = (p: Project, role: Role | undefined) => role === 'council' ? 'Kengash' : positionName(p.assignees?.[role as ProcessRole])
@@ -127,11 +149,71 @@ export const useGovernanceStore = defineStore('project-governance', () => {
     if (role.value !== 'initiator') throw new Error('Tashabbusni loyiha tashabbuskori yaratadi.')
     const p = { ...blankProject(), ...input, id: `LY-${today().slice(0, 4)}-${String(projects.value.length + 1).padStart(3, '0')}`, stage: 'draft' as Stage }
     if (!p.title.trim()) throw new Error('Loyiha nomini kiriting.')
+    Object.assign(p, validateHierarchy(projects.value, p.id, p))
+    if (p.systemRecordId && !systemRegistry.value.some(record => record.id === p.systemRecordId)) throw new Error('Reyestr kartasi topilmadi.')
     validateSelection(directory.value, p.organizationId || '', p.unitId || '', p.ownerPositionId || '')
     p.assignees = { initiator: p.ownerPositionId }
     for (const r of ['secretary', 'reviewer', 'director', 'center', 'fund'] as ProcessRole[]) { const person = directory.value.positions.find(x => x.active && x.roles.includes(r)); if (person) p.assignees[r] = person.id }
     labels(p); actorFor(p)
     log(p, role.value, 'Tashabbus yaratildi'); projects.value.unshift(p); return p
+  }
+  function canEditHierarchy(p: Project) {
+    return role.value === 'admin' || (role.value === 'initiator' && eligibleActors.value.some(person =>
+      person.id === actingPersonId.value && person.positionId === p.assignees?.initiator,
+    ))
+  }
+  function saveSystemRecord(input: SystemRecord) {
+    adminOnly()
+    const existing = systemRegistry.value.find(record => record.id === input.id)
+    if (input.id && !existing) throw new Error('Reyestr kartasi topilmadi.')
+    const unit = directory.value.units.find(item => item.id === input.unitId && (item.active || existing?.unitId === item.id))
+    if (input.unitId && !unit && input.unitId !== existing?.unitId) {
+      throw new Error('Mas’ul bo‘linmani tanlang.')
+    }
+    const record = validateSystemRecord(systemRegistry.value, {
+      ...input, id: existing?.id ?? crypto.randomUUID(), demo: existing?.demo, updatedOn: today(),
+      unitLabel: unit?.name ?? (input.unitId ? existing?.unitLabel : ''),
+    })
+    const records = existing ? systemRegistry.value.map(item => item.id === existing.id ? record : item) : [...systemRegistry.value, record]
+    persistRegistry(records)
+    if (existing) Object.assign(existing, record)
+    else systemRegistry.value.push(record)
+    log({ audit: managementAudit.value }, role.value, existing ? 'Reyestr kartasi yangilandi' : 'Reyestr kartasi yaratildi', record.title)
+    return record
+  }
+  function linkSystemRecord(projectId: string, recordId: string) {
+    const p = project(projectId)
+    if (!canEditHierarchy(p)) throw new Error('Bog‘lanishni loyiha tashabbuskori yoki boshqaruv administratori o‘zgartiradi.')
+    const record = systemRegistry.value.find(item => item.id === recordId)
+    if (recordId && !record) throw new Error('Reyestr kartasi topilmadi.')
+    if ((p.systemRecordId ?? '') === recordId) return
+    const previous = systemRegistry.value.find(item => item.id === p.systemRecordId)
+    if (seededProjectIds.has(projectId)) persistRegistry(systemRegistry.value, { projectId, recordId })
+    p.systemRecordId = recordId
+    log(p, role.value, 'Reyestr kartasiga bog‘lanish yangilandi', `${previous?.title ?? 'Bog‘lanmagan'} → ${record?.title ?? 'Bog‘lanmagan'}`)
+  }
+  function persistRegistry(records: SystemRecord[], change?: { projectId: string; recordId: string }) {
+    const projectLinks = Object.fromEntries(projects.value.filter(p => seededProjectIds.has(p.id)).map(p =>
+      [p.id, change?.projectId === p.id ? change.recordId : p.systemRecordId ?? ''],
+    ))
+    registryStorage.write({ records, projectLinks })
+  }
+  function saveHierarchy(id: string, input: ProjectHierarchy) {
+    const p = project(id)
+    if (!canEditHierarchy(p)) throw new Error('Bog‘lanishni loyiha tashabbuskori yoki boshqaruv administratori o‘zgartiradi.')
+    const hierarchy = validateHierarchy(projects.value, id, input)
+    if ((p.kind ?? 'other') === hierarchy.kind && (p.parentId ?? '') === hierarchy.parentId) return
+    const previousParent = projects.value.find(parent => parent.id === p.parentId)
+    const nextParent = projects.value.find(parent => parent.id === hierarchy.parentId)
+    const previous = `${projectKindLabels[p.kind ?? 'other']} / ${previousParent?.title ?? 'Bog‘lanmagan'}`
+    const next = `${projectKindLabels[hierarchy.kind]} / ${nextParent?.title ?? 'Bog‘lanmagan'}`
+    Object.assign(p, hierarchy)
+    if (role.value === 'admin') {
+      domainLog(p, role.value, 'Loyiha bog‘lanishi yangilandi', `${previous} → ${next}`)
+      stamp(p)
+    } else {
+      log(p, role.value, 'Loyiha bog‘lanishi yangilandi', `${previous} → ${next}`)
+    }
   }
   function save(id: string, input: Partial<Project>) {
     const p = project(id)
@@ -186,5 +268,5 @@ export const useGovernanceStore = defineStore('project-governance', () => {
     p.costs = structuredClone(rows); p.budget = total.total; log(p, role.value, 'Demo tariflar bilan smeta hisoblandi', `${total.total} so‘m`)
   }
   refreshLabels()
-  return { role, actingPersonId, eligibleActors, holidays, projects, acts, directory, managementAudit, organizationName, unitName, personName, positionName, assignedName, saveOrganization, saveUnit, savePerson, savePosition, toggleRecord, assign, reportFiles, project, create, save, saveTechnical, upload, next, conclusion, sendBack, createAct, actStep, saveCost, packageErrors }
+  return { role, actingPersonId, eligibleActors, holidays, projects, acts, directory, managementAudit, systemRegistry, registryStorageAvailable: registryStorage.available, registryUnitName, organizationName, unitName, personName, positionName, assignedName, saveOrganization, saveUnit, savePerson, savePosition, toggleRecord, assign, reportFiles, project, create, save, canEditHierarchy, saveHierarchy, saveSystemRecord, linkSystemRecord, saveTechnical, upload, next, conclusion, sendBack, createAct, actStep, saveCost, packageErrors }
 })

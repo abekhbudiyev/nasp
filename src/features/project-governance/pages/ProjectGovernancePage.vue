@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowRight, ArrowUpRight, CalendarClock, Check, CheckCircle2, ChevronRight, CircleDollarSign, Clock3, Download, FileCheck2, FileText, FolderKanban, History, Plus, Search, ShieldCheck, UsersRound, X } from 'lucide-vue-next'
+import { ArrowRight, ArrowUpRight, CalendarClock, Check, CheckCircle2, ChevronRight, CircleDollarSign, Clock3, Download, FileCheck2, FileText, FolderKanban, History, Network, Plus, Search, ShieldCheck, UsersRound, X } from 'lucide-vue-next'
 import PageContainer from '@/shared/components/PageContainer.vue'
 import GovernanceManagement from './GovernanceManagement.vue'
+import ProjectHierarchyPage from './ProjectHierarchyPage.vue'
+import ProjectHierarchyFields from './ProjectHierarchyFields.vue'
+import SystemRegistry from './SystemRegistry.vue'
 import { useGovernanceStore, blankProject } from '../store'
+import { projectKindLabels, type ProjectHierarchy } from '../hierarchy'
 import { roles, stages, members, criteria, decisionLabels, documentKinds, today, stageTitle, actLabels, dueDate, actDue, money, costTotal, councilErrors, type Project, type Act, type DocumentKind, type Decision, type CostRow } from '../domain'
-const props = withDefaults(defineProps<{ pageKey: string; projectId?: string }>(), { projectId: '' })
+const props = withDefaults(defineProps<{ pageKey: string; projectId?: string; recordId?: string }>(), { projectId: '', recordId: '' })
 const store = useGovernanceStore()
 const router = useRouter()
 const route = useRoute()
@@ -17,11 +21,18 @@ const tab = ref('overview')
 const feedback = ref('')
 const failure = ref(false)
 const createDialog = ref<HTMLDialogElement>()
+const hierarchyDialog = ref<HTMLDialogElement>()
 const actDialog = ref<HTMLDialogElement>()
 const form = reactive(blankProject())
 const edit = reactive(blankProject())
+const hierarchyForm = reactive<ProjectHierarchy>({})
+const hierarchyProject = ref<Project>()
+const editingRegistryLink = ref(false)
+const registryLink = ref('')
 const technical = reactive({ requirement: '', assignment: '', estimate: '', orderRef: '', contractRef: '', expertiseRequired: false })
 const current = computed(() => store.projects.find(p => p.id === props.projectId))
+const currentParent = computed(() => store.projects.find(p => p.id === current.value?.parentId))
+const currentSystem = computed(() => store.systemRegistry.find(record => record.id === current.value?.systemRecordId))
 const editable = computed(() => current.value && store.role === 'initiator' && ['draft', 'returned'].includes(current.value.stage))
 const docKind = ref<DocumentKind>('concept')
 const returnNote = ref('')
@@ -45,13 +56,50 @@ const ownerRole = computed(() => stages.find(s => s.id === current.value?.stage)
 const canUpload = computed(() => current.value && ({ draft: 'initiator', returned: 'initiator', concept: 'initiator', requirements: 'center', assignment: 'center', technical: 'director', ordered: 'center' } as Record<string, string>)[current.value.stage] === store.role)
 const canSaveTechnical = computed(() => current.value && ({ concept: 'initiator', requirements: 'center', technical: 'director', ordered: 'center' } as Record<string, string>)[current.value.stage] === store.role)
 watch(() => [props.projectId, route.query.tab], () => {
+  editingRegistryLink.value = false
   tab.value = typeof route.query.tab === 'string' ? route.query.tab : 'overview'
   if (current.value) { Object.assign(edit, structuredClone(JSON.parse(JSON.stringify(current.value)))); Object.assign(technical, current.value); costRows.value = current.value.costs.map(r => ({ ...r })) }
 }, { immediate: true })
 watch(() => props.pageKey, () => { query.value = ''; status.value = 'all'; feedback.value = '' })
 function run(action: () => void, success = 'Amal demo rejimida bajarildi.') { try { action(); feedback.value = success; failure.value = false } catch (e) { failure.value = true; feedback.value = e instanceof Error ? e.message : 'Amal bajarilmadi.' } }
-function newProject() { feedback.value = ''; failure.value = false; Object.assign(form, blankProject()); createDialog.value?.showModal() }
+function newProject(parent?: Project) {
+  feedback.value = ''
+  failure.value = false
+  Object.assign(form, blankProject())
+  if (parent) {
+    form.kind = parent.kind === 'system' ? 'module' : 'submodule'
+    form.parentId = parent.id
+  }
+  createDialog.value?.showModal()
+}
 function createProject() { run(() => { const p = store.create(form); createDialog.value?.close(); router.push(`${base}/projects/${p.id}`) }, 'Yangi loyiha yaratildi. Konsepsiyani to‘ldirib yuboring.') }
+function editHierarchy(project: Project) {
+  feedback.value = ''
+  failure.value = false
+  hierarchyProject.value = project
+  Object.assign(hierarchyForm, { kind: project.kind ?? 'other', parentId: project.parentId ?? '' })
+  hierarchyDialog.value?.showModal()
+}
+function saveHierarchy() {
+  const project = hierarchyProject.value
+  if (!project) return
+  run(() => {
+    store.saveHierarchy(project.id, hierarchyForm)
+    hierarchyDialog.value?.close()
+  }, 'Loyiha bog‘lanishi saqlandi.')
+}
+function editRegistryLink() {
+  registryLink.value = current.value?.systemRecordId ?? ''
+  editingRegistryLink.value = true
+}
+function saveRegistryLink() {
+  const project = current.value
+  if (!project) return
+  run(() => {
+    store.linkSystemRecord(project.id, registryLink.value)
+    editingRegistryLink.value = false
+  }, 'Reyestr bog‘lanishi saqlandi.')
+}
 function advanceProject() { if (current.value) run(() => store.next(current.value!.id)) }
 function recordConclusion(decision: Decision) { if (current.value) run(() => store.conclusion(current.value!.id, decision), 'Kengash xulosasi va bayonnoma auditga qayd etildi.') }
 function upload(event: Event) { const file = (event.target as HTMLInputElement).files?.[0]; if (file && current.value) run(() => store.upload(current.value!.id, docKind.value, file), 'Hujjat biriktirildi. Fayl faqat ushbu demo sessiyada saqlanadi.'); (event.target as HTMLInputElement).value = '' }
@@ -71,14 +119,20 @@ const pipeline = stages.slice(0, 10)
 <template>
   <PageContainer>
     <div class="gov-page">
-      <header class="gov-header">
+      <header class="gov-header" :class="{ 'gov-registry-header': pageKey === 'registry' }">
         <div v-if="pageKey === 'detail' && current" class="gov-project-heading"><h2>{{ current.title }}</h2></div>
-        <div class="gov-header-actions"><label class="gov-role">Demo rol<select v-model="store.role" aria-label="Demo rol"><option v-for="r in roles" :key="r.id" :value="r.id">{{ r.title }}</option></select></label><label v-if="store.eligibleActors.length" class="gov-role">Demo xodim<select v-model="store.actingPersonId" aria-label="Demo xodim"><option v-for="p in store.eligibleActors" :key="p.id" :value="p.id">{{ p.name }}</option></select></label><button v-if="store.role === 'initiator'" class="gov-primary" @click="newProject"><Plus :size="16" /> Yangi loyiha</button></div>
+        <span v-if="pageKey === 'registry'" class="gov-registry-demo">Demo · {{ store.registryStorageAvailable ? 'shu brauzerda saqlanadi' : 'joriy sessiyada saqlanadi' }}</span>
+        <div class="gov-header-actions"><label class="gov-role">Demo rol<select v-model="store.role" aria-label="Demo rol"><option v-for="r in roles" :key="r.id" :value="r.id">{{ r.title }}</option></select></label><label v-if="store.eligibleActors.length > (pageKey === 'registry' ? 1 : 0)" class="gov-role">Demo xodim<select v-model="store.actingPersonId" aria-label="Demo xodim"><option v-for="p in store.eligibleActors" :key="p.id" :value="p.id">{{ p.name }}</option></select></label><button v-if="store.role === 'initiator' && pageKey !== 'registry'" class="gov-primary" @click="newProject()"><Plus :size="16" /> Yangi loyiha</button></div>
       </header>
-      <div class="gov-demo"><ShieldCheck :size="16" /><span><b>Ishlaydigan demo.</b> Rollar sinov uchun almashtiriladi. Ma’lumotlar va fayllar sahifa yangilanguncha saqlanadi. Elektron imzo va haqiqiy to‘lov ulanmagan.</span></div>
+      <div v-if="pageKey !== 'registry'" class="gov-demo">
+        <ShieldCheck :size="16" />
+        <span><b>Ishlaydigan demo.</b> Rollar sinov uchun almashtiriladi. Loyiha ma’lumotlari va fayllar sahifa yangilanguncha saqlanadi. Elektron imzo va haqiqiy to‘lov ulanmagan.</span>
+      </div>
       <div v-if="feedback" :class="['gov-feedback', { error: failure }]" role="status">{{ feedback }}<button aria-label="Xabarni yopish" @click="feedback = ''"><X :size="16" /></button></div>
 
       <GovernanceManagement v-if="pageKey === 'management'" />
+      <SystemRegistry v-else-if="pageKey === 'registry'" :base="base" :record-id="recordId" />
+      <ProjectHierarchyPage v-else-if="pageKey === 'projects' && route.query.view === 'tree'" :base="base" @add="newProject" @edit="editHierarchy" />
       <template v-else-if="pageKey === 'overview'">
         <section class="gov-hero"><div><span class="gov-pill">ISH JARAYONI KO‘RINADIGAN BO‘LSIN</span><h2>Har bir loyiha. Har bir qaror.<br><em>Har bir mas’ul.</em></h2><p>Kimda to‘xtaganini taxmin qilish shart emas. Qaror, hujjat va muddat bir loyiha kartasida.</p><RouterLink :to="`${base}/projects`" class="gov-primary">Loyihalarni ko‘rish <ArrowRight :size="17" /></RouterLink></div><div class="gov-hero-path"><div v-for="(s, i) in [pipeline[0]!, pipeline[2]!, pipeline[7]!, pipeline[9]!]" :key="s.id"><span>{{ String(i + 1).padStart(2, '0') }}</span><b>{{ s.title }}</b><CheckCircle2 v-if="i < 3" :size="19" /><Clock3 v-else :size="19" /></div><small>79-son buyruq: Kengashning ijobiy xulosasi keyingi bosqich uchun shart.</small></div></section>
         <section class="gov-metrics"><article><FolderKanban /><span>Jami loyihalar</span><strong>{{ store.projects.length }}</strong><small>{{ store.projects.filter(p => p.stage === 'active').length }} tasi ijroda</small></article><article><UsersRound /><span>Kengashda</span><strong>{{ store.projects.filter(p => ['intake', 'council'].includes(p.stage)).length }}</strong><small>10 a’zo · kvorum kamida 7</small></article><article class="warning"><CalendarClock /><span>Muddati o‘tgan</span><strong>{{ overdue.length }}</strong><small>Javobsizlik avtomatik rozilik emas</small></article><article><CircleDollarSign /><span>Moliyalashtirilgan · demo</span><strong class="gov-money">{{ money(totalPaid) }}</strong><small>Faqat «Moliyalashtirilgan» yozuvlar</small></article></section>
@@ -86,6 +140,7 @@ const pipeline = stages.slice(0, 10)
       </template>
 
       <template v-else-if="['projects', 'council'].includes(pageKey)">
+        <RouterLink v-if="pageKey === 'projects'" :to="{ path: `${base}/projects`, query: { view: 'tree' } }" class="gov-system-link"><Network :size="15" /> Loyihalar ierarxiyasi</RouterLink>
         <div v-if="pageKey === 'council'" class="gov-council-banner"><UsersRound :size="31" /><div><b>10 a’zo → kamida 7 qatnashuvchi → oddiy ko‘pchilik ovozi</b><p>Qo‘llab-quvvatlash, qayta ishlash yoki maqsadga muvofiq emas deb topish. Har bir xulosa bayonnoma bilan.</p></div><span>79-son · 7, 11–12-bandlar</span></div>
         <div class="gov-toolbar"><label class="gov-search"><Search :size="17" /><input v-model="query" placeholder="Loyiha, raqam yoki mas’ulni qidiring" aria-label="Loyihalarni qidirish"></label><select v-model="status" aria-label="Loyiha holati"><option value="all">Barcha holatlar</option><option v-for="s in stages" :key="s.id" :value="s.id">{{ s.title }}</option></select><span>{{ viewProjects.length }} ta loyiha</span></div>
         <section class="gov-panel gov-table-wrap"><table><thead><tr><th>Loyiha / tashabbuskor</th><th>Joriy bosqich</th><th>Mas’ul</th><th>Qiymat</th><th>Nazorat sanasi</th><th></th></tr></thead><tbody><tr v-for="p in viewProjects" :key="p.id"><td><RouterLink :to="`${base}/projects/${p.id}`"><b>{{ p.title }}</b></RouterLink><small>{{ p.id }} · {{ p.organization }}</small></td><td><span class="gov-status" :data-state="p.stage">{{ stageTitle(p.stage) }}</span></td><td>{{ p.owner }}</td><td class="gov-nowrap">{{ money(p.budget) }}</td><td><span :class="['gov-date', { late: dueDate(p, store.holidays) && dueDate(p, store.holidays) < today() }]">{{ dueDate(p, store.holidays) || '—' }}</span></td><td><RouterLink :to="`${base}/projects/${p.id}`" aria-label="Loyiha kartasini ochish"><ArrowUpRight :size="18" /></RouterLink></td></tr><tr v-if="!viewProjects.length"><td colspan="6" class="gov-empty">Tanlangan filtr bo‘yicha loyiha topilmadi.</td></tr></tbody></table></section>
@@ -93,6 +148,37 @@ const pipeline = stages.slice(0, 10)
 
       <template v-else-if="pageKey === 'detail' && current">
         <div class="gov-detail-top"><RouterLink :to="`${base}/projects`">← Loyihalar</RouterLink><span>{{ current.id }}</span><span class="gov-status" :data-state="current.stage">{{ stageTitle(current.stage) }}</span><button @click="exportProject"><Download :size="15" /> Kartani eksport qilish</button></div>
+        <div class="gov-detail-top gov-panel gov-hierarchy-context">
+          <RouterLink :to="{ path: `${base}/projects`, query: { view: 'tree' } }">Loyihalar ierarxiyasi</RouterLink>
+          <span>{{ projectKindLabels[current.kind ?? 'other'] }}</span>
+          <RouterLink v-if="currentParent" :to="`${base}/projects/${currentParent.id}`">Yuqori loyiha · {{ currentParent.title }}</RouterLink>
+          <span v-else-if="current.kind !== 'system'">Yuqori loyiha belgilanmagan</span>
+          <button v-if="store.canEditHierarchy(current)" type="button" @click="editHierarchy(current)">Bog‘lanishni tahrirlash</button>
+        </div>
+        <section class="gov-panel gov-pad">
+          <div class="gov-panel-title">
+            <h3>Axborot tizimlari reyestri</h3>
+            <button v-if="!editingRegistryLink && store.canEditHierarchy(current)" type="button" @click="editRegistryLink">
+              {{ currentSystem ? 'Reyestr bog‘lanishini o‘zgartirish' : 'Tizim yoki modulga bog‘lash' }}
+            </button>
+          </div>
+          <form v-if="editingRegistryLink && store.canEditHierarchy(current)" class="gov-toolbar gov-registry-link" @submit.prevent="saveRegistryLink">
+            <label class="gov-field">Reyestr kartasi
+              <select v-model="registryLink">
+                <option value="">Bog‘lanmagan</option>
+                <option v-for="record in store.systemRegistry" :key="record.id" :value="record.id">
+                  {{ record.abbreviation || record.title }} · {{ projectKindLabels[record.kind] }}
+                </option>
+              </select>
+            </label>
+            <button type="submit" class="gov-primary">Bog‘lanishni saqlash</button>
+            <button type="button" @click="editingRegistryLink = false">Bekor qilish</button>
+          </form>
+          <RouterLink v-else-if="currentSystem" class="gov-system-link" :to="`${base}/registry/${currentSystem.id}`">
+            {{ currentSystem.abbreviation || currentSystem.title }} <ArrowUpRight :size="15" />
+          </RouterLink>
+          <p v-else class="gov-muted">Loyiha reyestrdagi kartaga bog‘lanmagan.</p>
+        </section>
         <section class="gov-pipeline"><div v-for="(s, i) in pipeline" :key="s.id" :class="{ selected: s.id === current.stage, done: pipeline.findIndex(x => x.id === current?.stage) > i }"><span><Check v-if="pipeline.findIndex(x => x.id === current?.stage) > i" :size="13" /><template v-else>{{ i + 1 }}</template></span><b>{{ s.title }}</b></div></section>
         <section class="gov-current"><div><span>JORIY MAS’UL LAVOZIM</span><b>{{ store.assignedName(current, ownerRole) }}</b><small>{{ roles.find(r => r.id === ownerRole)?.title }}</small><small>{{ stages.find(s => s.id === current?.stage)?.rule }}</small></div><div><span>NAZORAT SANASI</span><b :class="{ 'gov-late-text': dueDate(current, store.holidays) && dueDate(current, store.holidays) < today() }">{{ dueDate(current, store.holidays) || 'Alohida muddat belgilanmagan' }}</b><small>Demo kalendari · boshlanish sanasidan keyingi kundan</small></div><button v-if="nextLabels[current.stage] && ownerRole === store.role" class="gov-primary" @click="advanceProject">{{ nextLabels[current.stage] }} <ArrowRight :size="15" /></button></section>
         <nav class="gov-tabs" aria-label="Loyiha kartasi bo‘limlari"><button v-for="t in [{ id: 'overview', name: 'Konsepsiya' }, { id: 'council', name: 'Kengash' }, { id: 'documents', name: 'Texnik hujjatlar' }, { id: 'costs', name: 'Smeta' }, { id: 'acts', name: 'Dalolatnomalar' }, { id: 'history', name: 'Harakatlar tarixi' }]" :key="t.id" :class="{ active: tab === t.id }" @click="tab = t.id">{{ t.name }}</button></nav>
@@ -117,8 +203,17 @@ const pipeline = stages.slice(0, 10)
         <section class="gov-panel gov-pad"><h3>Ikki buyruq, yagona jarayon</h3><p>346-son buyruq — 17.12.2024. 79-son buyruq — 24.02.2026: Kengash ko‘rigi va BTRTR nomiga o‘zgarishlar.</p><div class="gov-rule-flow"><div v-for="(s, i) in pipeline" :key="s.id"><span>{{ i + 1 }}</span><b>{{ s.title }}</b><small>{{ s.rule }}</small></div></div></section><div class="gov-two"><section class="gov-panel gov-pad"><h3>Buyruqdan olingan majburiy qoidalar</h3><ul class="gov-rule-list"><li>Ijobiy xulosasiz TT tasdiqlash, shartnoma yoki xarid boshlash bloklanadi.</li><li>Kengash: kvorum kamida 2/3; qatnashganlarning oddiy ko‘pchilik ovozi.</li><li>Majlisni tashkil etish — 5 kun; nomuvofiq paketni qaytarish — 5 ish kuni.</li><li>Kengash qayta ishlashi — belgilangan muddat, ko‘pi bilan 30 ish kuni.</li><li>Texnik talab 5, texnik topshiriq 10, loyiha buyrug‘i 5 va shartnoma 2 ish kuni.</li><li>Hisobot keyingi oyning 5-sanasidan kechiktirmay; kelishish 3 ish kuni; Jamg‘armaga hujjatlar 10-sanasiga qadar; moliyalashtirish 2 ish kuni.</li><li>Loyiha qiymatida ish haqi jamg‘armasiga 5% ustama.</li></ul></section><section class="gov-panel gov-pad"><h3>Qo‘shimcha reglament va integratsiyalar</h3><ul class="gov-rule-list"><li>Dalolatnomaga e’tiroz shakli, tuzatish muddati va eskalatsiya tartibi.</li><li>Vaqtincha o‘rinbosarlik va serverda rol/ruxsat nazorati.</li><li>Elektron imzo, hujjat versiyasi, EDO va moliyaviy tizim APIlari.</li><li>Rasmiy tariflar jadvali: taqdim etilgan 346-son nusxada yo‘q.</li><li>Rasmiy ishlab chiqarish kalendari va muddatni hisoblash boshlanishi.</li><li>79-son buyruq ilova shakllaridagi eski bo‘lim nomini alohida o‘zgartirmagan.</li></ul><p class="gov-warning">Frontend demo ovozi elektron imzolangan bayonnoma emas. «Moliyalashtirilgan» — faqat demo qayd. Haqiqiy pul o‘tkazmasi bajarilmaydi.</p></section></div>
       </template>
 
-      <dialog ref="createDialog" class="gov-dialog"><form @submit.prevent="createProject"><header><h2>Yangi loyiha tashabbusi</h2><button type="button" aria-label="Yopish" @click="createDialog?.close()"><X :size="20" /></button></header><p class="gov-muted">Avval loyiha kartasini yarating. To‘liq paket yuborishda tekshiriladi.</p><label class="gov-field">Loyiha nomi<input v-model="form.title" required placeholder="Loyiha nomini kiriting"></label><label class="gov-field">Tashabbuskor tashkilot<select v-model="form.organizationId" required @change="form.unitId = ''; form.ownerPositionId = ''"><option value="">Tanlang</option><option v-for="o in store.directory.organizations.filter(o => o.active)" :key="o.id" :value="o.id">{{ o.name }}</option></select></label><label class="gov-field">Tarkibiy bo‘linma<select v-model="form.unitId" required @change="form.ownerPositionId = ''"><option value="">Tanlang</option><option v-for="u in store.directory.units.filter(u => u.active && u.organizationId === form.organizationId)" :key="u.id" :value="u.id">{{ u.name }}</option></select></label><label class="gov-field">Mas’ul lavozim<select v-model="form.ownerPositionId" required><option value="">Tanlang</option><option v-for="p in store.directory.positions.filter(p => p.active && p.organizationId === form.organizationId && p.unitId === form.unitId && p.roles.includes('initiator'))" :key="p.id" :value="p.id">{{ p.name }}</option></select></label><label class="gov-field">Maqsad va vazifalar<textarea v-model="form.purpose" rows="3" /></label><p v-if="failure && feedback" class="gov-warning" role="alert">{{ feedback }}</p><footer><button type="button" @click="createDialog?.close()">Bekor qilish</button><button type="submit" class="gov-primary">Loyiha yaratish <ArrowRight :size="16" /></button></footer></form></dialog>
+      <dialog ref="createDialog" class="gov-dialog"><form @submit.prevent="createProject"><header><h2>Yangi loyiha tashabbusi</h2><button type="button" aria-label="Yopish" @click="createDialog?.close()"><X :size="20" /></button></header><p class="gov-muted">Avval loyiha kartasini yarating. To‘liq paket yuborishda tekshiriladi.</p><label class="gov-field">Loyiha nomi<input v-model="form.title" required placeholder="Loyiha nomini kiriting"></label><ProjectHierarchyFields :project-id="form.id" v-model:kind="form.kind" v-model:parent-id="form.parentId" /><label class="gov-field">Reyestr kartasi (ixtiyoriy)<select v-model="form.systemRecordId"><option value="">Bog‘lanmagan</option><option v-for="record in store.systemRegistry" :key="record.id" :value="record.id">{{ record.abbreviation || record.title }} · {{ projectKindLabels[record.kind] }}</option></select></label><label class="gov-field">Tashabbuskor tashkilot<select v-model="form.organizationId" required @change="form.unitId = ''; form.ownerPositionId = ''"><option value="">Tanlang</option><option v-for="o in store.directory.organizations.filter(o => o.active)" :key="o.id" :value="o.id">{{ o.name }}</option></select></label><label class="gov-field">Tarkibiy bo‘linma<select v-model="form.unitId" required @change="form.ownerPositionId = ''"><option value="">Tanlang</option><option v-for="u in store.directory.units.filter(u => u.active && u.organizationId === form.organizationId)" :key="u.id" :value="u.id">{{ u.name }}</option></select></label><label class="gov-field">Mas’ul lavozim<select v-model="form.ownerPositionId" required><option value="">Tanlang</option><option v-for="p in store.directory.positions.filter(p => p.active && p.organizationId === form.organizationId && p.unitId === form.unitId && p.roles.includes('initiator'))" :key="p.id" :value="p.id">{{ p.name }}</option></select></label><label class="gov-field">Maqsad va vazifalar<textarea v-model="form.purpose" rows="3" /></label><p v-if="failure && feedback" class="gov-warning" role="alert">{{ feedback }}</p><footer><button type="button" @click="createDialog?.close()">Bekor qilish</button><button type="submit" class="gov-primary">Loyiha yaratish <ArrowRight :size="16" /></button></footer></form></dialog>
       <dialog ref="actDialog" class="gov-dialog"><form @submit.prevent="createAct"><header><h2>Yangi dalolatnoma</h2><button type="button" aria-label="Yopish" @click="actDialog?.close()"><X :size="20" /></button></header><label class="gov-field">Hisobot oyi<input v-model="actDraft.month" type="month" required :max="today().slice(0, 7)"></label><label class="gov-field">Hisobot oyi summasi, so‘m<input v-model.number="actDraft.amount" type="number" min="1" required></label><label class="gov-field">Loyiha bo‘yicha bajarilish, %<input v-model.number="actDraft.progress" type="number" min="0" max="100" required></label><label class="gov-field">Bajarilgan xizmatlar<textarea v-model="actDraft.services" required rows="3" /></label><label class="gov-field">Hisobot fayli<input type="file" required @change="chooseReport"></label><p v-if="failure && feedback" class="gov-warning" role="alert">{{ feedback }}</p><footer><button type="button" @click="actDialog?.close()">Bekor qilish</button><button type="submit" class="gov-primary">Qoralama yaratish</button></footer></form></dialog>
+      <dialog ref="hierarchyDialog" class="gov-dialog">
+        <form @submit.prevent="saveHierarchy">
+          <header><h2>Loyiha bog‘lanishi</h2><button type="button" aria-label="Yopish" @click="hierarchyDialog?.close()"><X :size="20" /></button></header>
+          <p v-if="hierarchyProject" class="gov-muted">{{ hierarchyProject.title }}</p>
+          <ProjectHierarchyFields v-if="hierarchyProject" :project-id="hierarchyProject.id" v-model:kind="hierarchyForm.kind" v-model:parent-id="hierarchyForm.parentId" />
+          <p v-if="failure && feedback" class="gov-warning" role="alert">{{ feedback }}</p>
+          <footer><button type="button" @click="hierarchyDialog?.close()">Bekor qilish</button><button type="submit" class="gov-primary">Saqlash</button></footer>
+        </form>
+      </dialog>
     </div>
   </PageContainer>
 </template>
